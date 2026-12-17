@@ -94,6 +94,9 @@ u32 controlToDcKey(ControlId control);
 void setAnalogStick(float x, float y);
 float getControlWidth(ControlId);
 void toggleServiceMode();
+bool macrosEnabled();
+bool isFacingRight();
+void toggleFacing();
 
 void applyUiScale();
 Element layoutHitTest(float x, float y);
