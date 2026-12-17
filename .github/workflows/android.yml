@@ -1,6 +1,4 @@
 name: Android
-
-name: Android
 on:
   push:
     branches-ignore:
