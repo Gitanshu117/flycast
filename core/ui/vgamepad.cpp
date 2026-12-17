@@ -719,6 +719,7 @@ void startGame()
 		disableControl(Btn5);
 		disableControl(ServiceMode);
 		disableControl(InsertCard);
+		disableControl(AnalogArea);
 		switch (config::MapleMainDevices[0])
 		{
 		case MDT_LightGun:
