@@ -57,6 +57,8 @@ struct Control
 static Control Controls[_Count];
 static bool Visible = true;
 static bool serviceMode;
+static bool MacrosOn;
+static bool FacingRight = true;
 static float AlphaTrans = 1.f;
 static ImVec2 StickPos;	// analog stick position [-1, 1]
 constexpr char const *BTN_PATH = "picture/buttons.png";
@@ -331,6 +333,10 @@ void setAnalogStick(float x, float y) {
 	StickPos.y = y;
 }
 
+bool macrosEnabled() { return MacrosOn; }
+bool isFacingRight() { return FacingRight; }
+void toggleFacing() { FacingRight = !FacingRight; }
+
 float getControlWidth(ControlId control) {
 	return Controls[control].size.x;	
 }
@@ -392,6 +398,30 @@ static void drawButtonDim(ImDrawList *drawList, const Control& control, int stat
 	tex.draw(drawList, pos, size, *uv0, *uv1, color);
 }
 
+static void drawMacroButton(ImDrawList *drawList, const Control& control, const char *label)
+{
+	if (control.disabled)
+		return;
+	float scale_h = settings.display.height / 480.f;
+	float offs_x = (settings.display.width - scale_h * 640.f) / 2.f;
+	float px = control.pos.x * scale_h + offs_x;
+	float py = control.pos.y * scale_h;
+	float sx = control.size.x * scale_h;
+	float sy = control.size.y * scale_h;
+	ImVec2 center(px + sx * 0.5f, py + sy * 0.5f);
+	float radius = (sx < sy ? sx : sy) * 0.45f;
+	float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
+	drawList->AddCircleFilled(center, radius,
+			ImGui::ColorConvertFloat4ToU32(ImVec4(0.9f, 0.5f, 0.1f, 0.6f * alpha)), 32);
+	drawList->AddCircle(center, radius,
+			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), 32, 3.f);
+	float fontSize = radius * 0.7f;
+	ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, 1000000.f, 0.f, label);
+	drawList->AddText(ImGui::GetFont(), fontSize,
+			ImVec2(center.x - textSize.x * 0.5f, center.y - textSize.y * 0.5f),
+			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), label);
+}
+
 static void drawButton(ImDrawList *drawList, const Control& control, bool state) {
 	drawButtonDim(drawList, control, state ? 0 : 255);
 }
@@ -426,12 +456,22 @@ void draw()
 	drawButton(drawList, Controls[AnalogArea], true);
 	drawButton(drawList, Controls[AnalogStick], false);
 
-	drawButton(drawList, Controls[FastForward], false);
-
-	drawButton(drawList, Controls[Btn4], kcode[0] & buttonMap[Btn4]);
-	drawButton(drawList, Controls[Btn5], kcode[0] & buttonMap[Btn5]);
-	drawButton(drawList, Controls[ServiceMode], !serviceMode);
-	drawButton(drawList, Controls[InsertCard], kcode[0] & buttonMap[InsertCard]);
+	if (MacrosOn)
+	{
+		drawMacroButton(drawList, Controls[FastForward], FacingRight ? "R>" : "<L");
+		drawMacroButton(drawList, Controls[Btn4], "QCF");
+		drawMacroButton(drawList, Controls[Btn5], "QCB");
+		drawMacroButton(drawList, Controls[ServiceMode], ">>");
+		drawMacroButton(drawList, Controls[InsertCard], "<<");
+	}
+	else
+	{
+		drawButton(drawList, Controls[FastForward], false);
+		drawButton(drawList, Controls[Btn4], kcode[0] & buttonMap[Btn4]);
+		drawButton(drawList, Controls[Btn5], kcode[0] & buttonMap[Btn5]);
+		drawButton(drawList, Controls[ServiceMode], !serviceMode);
+		drawButton(drawList, Controls[InsertCard], kcode[0] & buttonMap[InsertCard]);
+	}
 
 	AlphaTrans += ((float)Visible - AlphaTrans) / 2;
 }
@@ -711,14 +751,11 @@ void startGame()
 {
 	enableAllControls();
 	serviceMode = false;
+	MacrosOn = settings.platform.isConsole();
 	setButtonMap();
 	bool enableTouchMouse = false;
 	if (settings.platform.isConsole())
 	{
-		disableControl(Btn4);
-		disableControl(Btn5);
-		disableControl(ServiceMode);
-		disableControl(InsertCard);
 		disableControl(AnalogArea);
 		switch (config::MapleMainDevices[0])
 		{
