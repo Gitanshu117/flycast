@@ -269,12 +269,25 @@ void hide() {
 
 ControlId hitTest(float x, float y)
 {
+	ControlId first = None;
+	int attackMask = 0;
 	for (const auto& control : Controls)
-		if (!control.disabled
-				&& x >= control.pos.x && x < control.pos.x + control.size.x
-				&& y >= control.pos.y && y < control.pos.y + control.size.y)
-			return static_cast<ControlId>(&control - &Controls[0]);
-	return None;
+	{
+		if (control.disabled
+				|| !(x >= control.pos.x && x < control.pos.x + control.size.x
+					&& y >= control.pos.y && y < control.pos.y + control.size.y))
+			continue;
+		const ControlId id = static_cast<ControlId>(&control - &Controls[0]);
+		if (first == None)
+			first = id;
+		const int bit = attackBit(id);
+		if (bit >= 0)
+			attackMask |= 1 << bit;
+	}
+	// finger on two or more overlapping attack buttons: report them as one combo control
+	if (MacrosOn && first != None && attackBit(first) >= 0 && (attackMask & (attackMask - 1)) != 0)
+		return static_cast<ControlId>(ComboBase + attackMask);
+	return first;
 }
 
 static u32 buttonMap[_Count] {
