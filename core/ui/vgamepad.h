@@ -22,7 +22,7 @@
 
 namespace vgamepad
 {
-enum ControlId
+enum ControlId : int
 {
 	None = -1,
 	Left,
@@ -70,6 +70,35 @@ enum Element
 	Elem_InsertCard,
 };
 
+// Overlap support: touching where two or more attack buttons overlap
+// returns a combo id (ComboBase + bitmask of the attack buttons under the finger)
+constexpr int ComboBase = 100;
+
+inline bool isComboId(int id) {
+	return id > ComboBase && id < ComboBase + 64;
+}
+
+// bit index of an attack button (X, Y, B, A, LT, RT), or -1 for any other control
+inline int attackBit(int control)
+{
+	switch (control)
+	{
+	case X: return 0;
+	case Y: return 1;
+	case B: return 2;
+	case A: return 3;
+	case LeftTrigger: return 4;
+	case RightTrigger: return 5;
+	default: return -1;
+	}
+}
+
+inline ControlId comboMember(int bit)
+{
+	static const ControlId members[6] = { X, Y, B, A, LeftTrigger, RightTrigger };
+	return members[bit];
+}
+
 class ImguiVGamepadTexture : public ImguiTexture
 {
 public:
@@ -114,6 +143,9 @@ static inline void displayCommands() {}
 static inline void applyUiScale() {}
 static inline void loadImage(const std::string& path) {}
 static inline void startGame() {}
+static inline bool macrosEnabled() { return false; }
+static inline bool isFacingRight() { return true; }
+static inline void toggleFacing() {}
 
 #endif
 }	// namespace vgamepad
