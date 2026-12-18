@@ -75,6 +75,8 @@ public:
 	void releaseAll()
 	{
 		macroStop = true;
+		for (int& count : holdCount)
+			count = 0;
 		for (int i = 0; i < 32; i++)
 			if (buttonState & (1 << i))
 				gamepad_btn_input(1 << i, false);
@@ -95,6 +97,29 @@ public:
 
 	void buttonInput(vgamepad::ControlId controlId, bool pressed)
 	{
+		if (vgamepad::isComboId(controlId))
+		{
+			// finger on overlapping attack buttons: press/release all of them
+			const int mask = controlId - vgamepad::ComboBase;
+			for (int bit = 0; bit < 6; bit++)
+				if (mask & (1 << bit))
+					buttonInput(vgamepad::comboMember(bit), pressed);
+			return;
+		}
+		const int slot = vgamepad::attackBit(controlId);
+		if (slot >= 0)
+		{
+			// several fingers can hold the same attack button: only the first
+			// press and the last release reach the emulator
+			if (pressed) {
+				if (holdCount[slot]++ > 0)
+					return;
+			}
+			else if (holdCount[slot] > 0) {
+				if (--holdCount[slot] > 0)
+					return;
+			}
+		}
 		if (vgamepad::macrosEnabled() && handleMacroButton(controlId, pressed))
 			return;
 		u32 kcode = vgamepad::controlToDcKey(controlId);
@@ -140,6 +165,7 @@ public:
 private:
 	u32 buttonState = 0;
 	bool previousFastForward = false;
+	int holdCount[6] {};
 
 	// ---------------- Macro buttons ----------------
 	// One step = hold these keys for this many frames (1 frame = 1/60 s).
