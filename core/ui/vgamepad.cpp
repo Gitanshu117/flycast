@@ -37,6 +37,7 @@
 #include "hw/maple/maple_devs.h"
 #include "stbi.h"
 #include <atomic>
+#include <cmath>
 
 namespace vgamepad
 {
@@ -433,8 +434,137 @@ static void drawOutlinedText(ImDrawList *drawList, float fontSize, ImVec2 pos, I
 	drawList->AddText(font, fontSize, pos, color, text);
 }
 
+// Gold frame shared by every button: thick gold line plus a thin light inner line
+static void drawGoldBorder(ImDrawList *drawList, const ImVec2& p0, const ImVec2& p1, float rounding, float m, float alpha, bool bright)
+{
+	const float th = m * 0.028f + 1.5f;
+	const ImU32 gold = bright ? rgba(1.f, 0.93f, 0.62f, alpha) : rgba(0.98f, 0.78f, 0.28f, alpha);
+	drawList->AddRect(p0, p1, gold, rounding, 0, th);
+	const float i = th * 1.8f;
+	drawList->AddRect(ImVec2(p0.x + i, p0.y + i), ImVec2(p1.x - i, p1.y - i),
+			rgba(1.f, 1.f, 1.f, 0.22f * alpha), rounding * 0.8f, 0, 1.5f);
+}
+
+// Dark glass plate with gloss and gold frame (gold fill when active)
+static void drawGlassPlate(ImDrawList *drawList, const ImVec2& p0, const ImVec2& p1, float rounding, bool active, float alpha)
+{
+	const float w = p1.x - p0.x;
+	const float h = p1.y - p0.y;
+	const float m = w < h ? w : h;
+	const float shadow = m * 0.04f;
+	const float inset = m * 0.06f;
+	drawList->AddRectFilled(ImVec2(p0.x + shadow, p0.y + shadow), ImVec2(p1.x + shadow, p1.y + shadow),
+			rgba(0.f, 0.f, 0.f, 0.35f * alpha), rounding);
+	if (active)
+		drawList->AddRectFilled(p0, p1, rgba(0.98f, 0.76f, 0.25f, 0.92f * alpha), rounding);
+	else
+		drawList->AddRectFilled(p0, p1, rgba(0.05f, 0.08f, 0.18f, 0.65f * alpha), rounding);
+	drawList->AddRectFilled(ImVec2(p0.x + inset, p0.y + inset), ImVec2(p1.x - inset, p0.y + h * 0.45f),
+			rgba(1.f, 1.f, 1.f, (active ? 0.18f : 0.07f) * alpha), rounding * 0.8f, ImDrawFlags_RoundCornersTop);
+	drawGoldBorder(drawList, p0, p1, rounding, m, alpha, active);
+}
+
+// Motion icon: quarter circle arrow (down to forward) or dragon punch "Z" arrow
+static void drawMotionGlyph(ImDrawList *drawList, const ImVec2& c, float r, int dir, bool dragon, ImU32 col)
+{
+	const float d = dir >= 0 ? 1.f : -1.f;
+	const float R = r * 0.52f;
+	const float th = r * 0.09f + 1.f;
+	const float head = r * 0.20f;
+	const ImVec2 mid(c.x, c.y + r * 0.45f);
+	if (!dragon)
+	{
+		// quarter circle around the neutral position, from "down" to "forward"
+		const ImVec2 o(mid.x - d * R * 0.5f, mid.y - R * 0.5f);
+		constexpr int N = 12;
+		ImVec2 pts[N + 1];
+		for (int i = 0; i <= N; i++)
+		{
+			const float a = 1.5707963f * (1.f - (float)i / N);
+			pts[i] = ImVec2(o.x + d * R * std::cos(a), o.y + R * std::sin(a));
+		}
+		drawList->AddPolyline(pts, N + 1, col, 0, th);
+		drawList->AddCircleFilled(pts[0], th * 1.1f, col, 12);
+		const ImVec2 e = pts[N];
+		drawList->AddTriangleFilled(ImVec2(e.x, e.y - head * 1.2f),
+				ImVec2(e.x - head * 0.8f, e.y), ImVec2(e.x + head * 0.8f, e.y), col);
+	}
+	else
+	{
+		// dragon punch: forward, down, down-forward
+		const float h = R * 0.5f;
+		const ImVec2 a(mid.x + d * h, mid.y - h);
+		const ImVec2 b(mid.x - d * h, mid.y + h);
+		const ImVec2 e(mid.x + d * h, mid.y + h);
+		ImVec2 pts[3] = { a, b, e };
+		drawList->AddPolyline(pts, 3, col, 0, th);
+		drawList->AddCircleFilled(a, th * 1.1f, col, 12);
+		drawList->AddTriangleFilled(ImVec2(e.x + d * head * 1.2f, e.y),
+				ImVec2(e.x, e.y - head * 0.8f), ImVec2(e.x, e.y + head * 0.8f), col);
+	}
+}
+
+// D-pad arm (dir: 0 left, 1 up, 2 right, 3 down)
+static void drawDpadArm(ImDrawList *drawList, const Control& control, int dir, bool pressed)
+{
+	if (control.disabled)
+		return;
+	float scale_h = settings.display.height / 480.f;
+	float offs_x = (settings.display.width - scale_h * 640.f) / 2.f;
+	float px = control.pos.x * scale_h + offs_x;
+	float py = control.pos.y * scale_h;
+	float sx = control.size.x * scale_h;
+	float sy = control.size.y * scale_h;
+	const float m = sx < sy ? sx : sy;
+	const float mg = m * 0.06f;
+	const float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
+	drawGlassPlate(drawList, ImVec2(px + mg, py + mg), ImVec2(px + sx - mg, py + sy - mg), m * 0.22f, pressed, alpha);
+
+	const ImVec2 c(px + sx * 0.5f, py + sy * 0.5f);
+	const float t = m * 0.2f;
+	const ImU32 col = pressed ? rgba(0.05f, 0.08f, 0.18f, alpha) : rgba(1.f, 0.94f, 0.75f, alpha);
+	switch (dir)
+	{
+	case 0:
+		drawList->AddTriangleFilled(ImVec2(c.x - t, c.y), ImVec2(c.x + t * 0.6f, c.y - t), ImVec2(c.x + t * 0.6f, c.y + t), col);
+		break;
+	case 1:
+		drawList->AddTriangleFilled(ImVec2(c.x, c.y - t), ImVec2(c.x - t, c.y + t * 0.6f), ImVec2(c.x + t, c.y + t * 0.6f), col);
+		break;
+	case 2:
+		drawList->AddTriangleFilled(ImVec2(c.x + t, c.y), ImVec2(c.x - t * 0.6f, c.y - t), ImVec2(c.x - t * 0.6f, c.y + t), col);
+		break;
+	default:
+		drawList->AddTriangleFilled(ImVec2(c.x, c.y + t), ImVec2(c.x - t, c.y - t * 0.6f), ImVec2(c.x + t, c.y - t * 0.6f), col);
+		break;
+	}
+}
+
+static void drawStartButton(ImDrawList *drawList, const Control& control, bool pressed)
+{
+	if (control.disabled)
+		return;
+	float scale_h = settings.display.height / 480.f;
+	float offs_x = (settings.display.width - scale_h * 640.f) / 2.f;
+	float px = control.pos.x * scale_h + offs_x;
+	float py = control.pos.y * scale_h;
+	float sx = control.size.x * scale_h;
+	float sy = control.size.y * scale_h;
+	const float m = sx < sy ? sx : sy;
+	const float mg = m * 0.06f;
+	const float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
+	drawGlassPlate(drawList, ImVec2(px + mg, py + mg), ImVec2(px + sx - mg, py + sy - mg), m * 0.3f, pressed, alpha);
+
+	const char *label = "START";
+	const float fontSize = m * 0.26f;
+	ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, 1000000.f, 0.f, label);
+	const ImU32 col = pressed ? rgba(0.05f, 0.08f, 0.18f, alpha) : rgba(1.f, 0.94f, 0.75f, alpha);
+	drawOutlinedText(drawList, fontSize,
+			ImVec2(px + (sx - textSize.x) * 0.5f, py + (sy - textSize.y) * 0.5f), col, alpha, label);
+}
+
 // Motion button: dark glass disc with a gold ring, label and a direction arrow
-static void drawMacroButton(ImDrawList *drawList, const Control& control, const char *label, int dir, bool active)
+static void drawMacroButton(ImDrawList *drawList, const Control& control, const char *label, int dir, bool dragon, bool active)
 {
 	if (control.disabled)
 		return;
@@ -465,16 +595,8 @@ static void drawMacroButton(ImDrawList *drawList, const Control& control, const 
 	ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, 1000000.f, 0.f, label);
 	drawOutlinedText(drawList, fontSize, ImVec2(c.x - textSize.x * 0.5f, c.y - r * 0.50f), textCol, alpha, label);
 
-	// direction arrow
-	const float ay = c.y + r * 0.42f;
-	const float half = r * 0.40f;
-	const float head = r * 0.20f;
-	const float th = r * 0.09f + 1.f;
-	const float d = dir >= 0 ? 1.f : -1.f;
-	drawList->AddLine(ImVec2(c.x - d * half, ay), ImVec2(c.x + d * half * 0.55f, ay), textCol, th);
-	drawList->AddTriangleFilled(ImVec2(c.x + d * half, ay),
-			ImVec2(c.x + d * half * 0.35f, ay - head),
-			ImVec2(c.x + d * half * 0.35f, ay + head), textCol);
+	// motion icon
+	drawMotionGlyph(drawList, c, r, dir, dragon, textCol);
 }
 
 // Attack button: glossy rounded plate, blue for punches and red for kicks
@@ -516,11 +638,8 @@ static void drawRectButton(ImDrawList *drawList, const Control& control, const c
 	drawList->AddRectFilled(ImVec2(p0.x + inset, p0.y + inset), ImVec2(p1.x - inset, py + sy * 0.45f),
 			rgba(1.f, 1.f, 1.f, (pressed ? 0.10f : 0.20f) * alpha), rounding * 0.8f, ImDrawFlags_RoundCornersTop);
 
-	// outline: gold when pressed, white otherwise
-	if (pressed)
-		drawList->AddRect(p0, p1, rgba(1.f, 0.90f, 0.50f, alpha), rounding, 0, m * 0.03f + 1.5f);
-	else
-		drawList->AddRect(p0, p1, rgba(1.f, 1.f, 1.f, 0.85f * alpha), rounding, 0, m * 0.02f + 1.5f);
+	// gold frame, same as the macro buttons
+	drawGoldBorder(drawList, p0, p1, rounding, m, alpha, pressed);
 
 	// label
 	const float fontSize = m * 0.36f;
@@ -545,10 +664,20 @@ void draw()
 	}
 		
 	ImDrawList *drawList = ImGui::GetBackgroundDrawList();
-	drawButton(drawList, Controls[Left], kcode[0] & buttonMap[Left]);
-	drawButton(drawList, Controls[Up], kcode[0] & buttonMap[Up]);
-	drawButton(drawList, Controls[Right], kcode[0] & buttonMap[Right]);
-	drawButton(drawList, Controls[Down], kcode[0] & buttonMap[Down]);
+	if (MacrosOn)
+	{
+		drawDpadArm(drawList, Controls[Left], 0, (kcode[0] & buttonMap[Left]) == 0);
+		drawDpadArm(drawList, Controls[Up], 1, (kcode[0] & buttonMap[Up]) == 0);
+		drawDpadArm(drawList, Controls[Right], 2, (kcode[0] & buttonMap[Right]) == 0);
+		drawDpadArm(drawList, Controls[Down], 3, (kcode[0] & buttonMap[Down]) == 0);
+	}
+	else
+	{
+		drawButton(drawList, Controls[Left], kcode[0] & buttonMap[Left]);
+		drawButton(drawList, Controls[Up], kcode[0] & buttonMap[Up]);
+		drawButton(drawList, Controls[Right], kcode[0] & buttonMap[Right]);
+		drawButton(drawList, Controls[Down], kcode[0] & buttonMap[Down]);
+	}
 
 	if (MacrosOn)
 	{
@@ -565,7 +694,10 @@ void draw()
 		drawButton(drawList, Controls[A], kcode[0] & buttonMap[A]);
 	}
 
-	drawButton(drawList, Controls[Start], kcode[0] & buttonMap[Start]);
+	if (MacrosOn)
+		drawStartButton(drawList, Controls[Start], (kcode[0] & buttonMap[Start]) == 0);
+	else
+		drawButton(drawList, Controls[Start], kcode[0] & buttonMap[Start]);
 
 	if (MacrosOn)
 	{
@@ -585,10 +717,10 @@ void draw()
 	if (MacrosOn)
 	{
 		const int active = ActiveMacro;
-		drawMacroButton(drawList, Controls[Btn5], "QC", -1, active == Btn5);
-		drawMacroButton(drawList, Controls[Btn4], "QC", 1, active == Btn4);
-		drawMacroButton(drawList, Controls[Btn6], "DP", -1, active == Btn6);
-		drawMacroButton(drawList, Controls[FastForward], "DP", 1, active == FastForward);
+		drawMacroButton(drawList, Controls[Btn5], "QC", -1, false, active == Btn5);
+		drawMacroButton(drawList, Controls[Btn4], "QC", 1, false, active == Btn4);
+		drawMacroButton(drawList, Controls[Btn6], "DP", -1, true, active == Btn6);
+		drawMacroButton(drawList, Controls[FastForward], "DP", 1, true, active == FastForward);
 	}
 	else
 	{
