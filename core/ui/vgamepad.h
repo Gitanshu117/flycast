@@ -132,6 +132,7 @@ void toggleServiceMode();
 bool macrosEnabled();
 bool isFacingRight();
 void toggleFacing();
+void setActiveMacro(int controlId);
 
 void applyUiScale();
 Element layoutHitTest(float x, float y);
@@ -152,6 +153,7 @@ static inline void startGame() {}
 static inline bool macrosEnabled() { return false; }
 static inline bool isFacingRight() { return true; }
 static inline void toggleFacing() {}
+static inline void setActiveMacro(int) {}
 
 #endif
 }	// namespace vgamepad
