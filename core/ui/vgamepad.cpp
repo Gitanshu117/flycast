@@ -209,6 +209,8 @@ constexpr float vjoy_tex[_Count][4] = {
 	{   0, 192,  64,  64 },
 	// insert card
 	{  64, 192,  64,  64 },
+	// Btn6 (macro button, drawn by code)
+	{ 128, 192,  64,  64 },
 
 	// Special controls
 	// service
@@ -309,6 +311,7 @@ static u32 buttonMap[_Count] {
 	DC_BTN_Z,	// button 5
 	EMU_BTN_SRVMODE,
 	DC_BTN_INSERT_CARD,
+	0,			// not used: macro button 6
 	DC_DPAD_LEFT | DC_DPAD_UP,
 	DC_DPAD_RIGHT | DC_DPAD_UP,
 	DC_DPAD_LEFT | DC_DPAD_DOWN,
@@ -435,6 +438,33 @@ static void drawMacroButton(ImDrawList *drawList, const Control& control, const 
 			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), label);
 }
 
+static void drawRectButton(ImDrawList *drawList, const Control& control, const char *label, bool kick, bool pressed)
+{
+	if (control.disabled)
+		return;
+	float scale_h = settings.display.height / 480.f;
+	float offs_x = (settings.display.width - scale_h * 640.f) / 2.f;
+	float px = control.pos.x * scale_h + offs_x;
+	float py = control.pos.y * scale_h;
+	float sx = control.size.x * scale_h;
+	float sy = control.size.y * scale_h;
+	ImVec2 p0(px, py);
+	ImVec2 p1(px + sx, py + sy);
+	float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
+	ImVec4 base = kick ? ImVec4(0.9f, 0.3f, 0.3f, 1.f) : ImVec4(0.25f, 0.55f, 0.95f, 1.f);
+	float fillAlpha = (pressed ? 0.85f : 0.4f) * alpha;
+	float rounding = (sx < sy ? sx : sy) * 0.15f;
+	drawList->AddRectFilled(p0, p1,
+			ImGui::ColorConvertFloat4ToU32(ImVec4(base.x, base.y, base.z, fillAlpha)), rounding);
+	drawList->AddRect(p0, p1,
+			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), rounding, 0, 3.f);
+	float fontSize = (sx < sy ? sx : sy) * 0.4f;
+	ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, 1000000.f, 0.f, label);
+	drawList->AddText(ImGui::GetFont(), fontSize,
+			ImVec2(px + (sx - textSize.x) * 0.5f, py + (sy - textSize.y) * 0.5f),
+			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), label);
+}
+
 static void drawButton(ImDrawList *drawList, const Control& control, bool state) {
 	drawButtonDim(drawList, control, state ? 0 : 255);
 }
@@ -455,16 +485,34 @@ void draw()
 	drawButton(drawList, Controls[Right], kcode[0] & buttonMap[Right]);
 	drawButton(drawList, Controls[Down], kcode[0] & buttonMap[Down]);
 
-	drawButton(drawList, Controls[X], kcode[0] & buttonMap[X]);
-	drawButton(drawList, Controls[Y], kcode[0] & buttonMap[Y]);
-	drawButton(drawList, Controls[B], kcode[0] & buttonMap[B]);
-	drawButton(drawList, Controls[A], kcode[0] & buttonMap[A]);
+	if (MacrosOn)
+	{
+		drawRectButton(drawList, Controls[X], "LP", false, (kcode[0] & buttonMap[X]) == 0);
+		drawRectButton(drawList, Controls[Y], "MP", false, (kcode[0] & buttonMap[Y]) == 0);
+		drawRectButton(drawList, Controls[B], "MK", true, (kcode[0] & buttonMap[B]) == 0);
+		drawRectButton(drawList, Controls[A], "LK", true, (kcode[0] & buttonMap[A]) == 0);
+	}
+	else
+	{
+		drawButton(drawList, Controls[X], kcode[0] & buttonMap[X]);
+		drawButton(drawList, Controls[Y], kcode[0] & buttonMap[Y]);
+		drawButton(drawList, Controls[B], kcode[0] & buttonMap[B]);
+		drawButton(drawList, Controls[A], kcode[0] & buttonMap[A]);
+	}
 
 	drawButton(drawList, Controls[Start], kcode[0] & buttonMap[Start]);
 
-	drawButtonDim(drawList, Controls[LeftTrigger], lt[0] >> 8);
+	if (MacrosOn)
+	{
+		drawRectButton(drawList, Controls[LeftTrigger], "HP", false, (lt[0] >> 8) > 127);
+		drawRectButton(drawList, Controls[RightTrigger], "HK", true, (rt[0] >> 8) > 127);
+	}
+	else
+	{
+		drawButtonDim(drawList, Controls[LeftTrigger], lt[0] >> 8);
 
-	drawButtonDim(drawList, Controls[RightTrigger], rt[0] >> 8);
+		drawButtonDim(drawList, Controls[RightTrigger], rt[0] >> 8);
+	}
 
 	drawButton(drawList, Controls[AnalogArea], true);
 	drawButton(drawList, Controls[AnalogStick], false);
@@ -476,6 +524,7 @@ void draw()
 		drawMacroButton(drawList, Controls[Btn5], "QCB");
 		drawMacroButton(drawList, Controls[ServiceMode], ">>");
 		drawMacroButton(drawList, Controls[InsertCard], "<<");
+		drawMacroButton(drawList, Controls[Btn6], "DP");
 	}
 	else
 	{
@@ -554,8 +603,8 @@ static LayoutElement Layout[] {
 	{ "dpad",      32.f, -24.f, 192.f, 192.f },
 	{ "buttons",  -24.f, -24.f, 192.f, 192.f },
 	{ "start",      0.f, -24.f,  64.f,  64.f },
-	{ "LT",      -134.f,-240.f,  90.f,  64.f },
-	{ "RT",       -32.f,-240.f,  90.f,  64.f },
+	{ "LT",       -24.f, -96.f,  90.f,  64.f },
+	{ "RT",       -24.f, -24.f,  90.f,  64.f },
 	{ "analog",    40.f,-320.f, 128.f, 128.f },
 	{ "fforward", -24.f,  24.f,  64.f,  64.f },
 
@@ -563,6 +612,11 @@ static LayoutElement Layout[] {
 	{ "btn5",    -152.f,-216.f,  64.f,  64.f },
 	{ "service",  -24.f,  96.f,  64.f,  64.f },
 	{ "inscard",   40.f,-250.f,  64.f,  64.f },
+	{ "btn6",    -280.f,-216.f,  64.f,  64.f },
+	{ "atkX",    -216.f, -96.f,  90.f,  64.f },
+	{ "atkY",    -120.f, -96.f,  90.f,  64.f },
+	{ "atkB",    -120.f, -24.f,  90.f,  64.f },
+	{ "atkA",    -216.f, -24.f,  90.f,  64.f },
 };
 
 static void applyLayout()
@@ -591,15 +645,31 @@ static void applyLayout()
 		Controls[control].size = { 64.f * scale, 64.f * scale };
 
 	// Buttons
-	x = Layout[Elem_Buttons].x * dcw - dx;
-	y = Layout[Elem_Buttons].y * 480.f;
-	scale = Layout[Elem_Buttons].scale * uiscale;
-	Controls[X].pos =  { x + 0.f * scale, y + 64.f * scale };
-	Controls[Y].pos =  { x + 64.f * scale, y + 0.f * scale };
-	Controls[B].pos =  { x + 128.f * scale, y + 64.f * scale };
-	Controls[A].pos =  { x + 64.f * scale, y + 128.f * scale };
-	for (int control = X; control <= A; control++)
-		Controls[control].size = { 64.f * scale, 64.f * scale };
+	if (MacrosOn)
+	{
+		// four separate rectangular attack buttons (LT and RT are separate elements already)
+		const ControlId atkIds[4] = { X, Y, B, A };
+		const Element atkElems[4] = { Elem_AtkX, Elem_AtkY, Elem_AtkB, Elem_AtkA };
+		for (int i = 0; i < 4; i++)
+		{
+			const LayoutElement& e = Layout[atkElems[i]];
+			scale = e.scale * uiscale;
+			Controls[atkIds[i]].pos =  { e.x * dcw - dx, e.y * 480.f };
+			Controls[atkIds[i]].size = { e.dw * scale, e.dh * scale };
+		}
+	}
+	else
+	{
+		x = Layout[Elem_Buttons].x * dcw - dx;
+		y = Layout[Elem_Buttons].y * 480.f;
+		scale = Layout[Elem_Buttons].scale * uiscale;
+		Controls[X].pos =  { x + 0.f * scale, y + 64.f * scale };
+		Controls[Y].pos =  { x + 64.f * scale, y + 0.f * scale };
+		Controls[B].pos =  { x + 128.f * scale, y + 64.f * scale };
+		Controls[A].pos =  { x + 64.f * scale, y + 128.f * scale };
+		for (int control = X; control <= A; control++)
+			Controls[control].size = { 64.f * scale, 64.f * scale };
+	}
 
 	// Start
 	scale = Layout[Elem_Start].scale * uiscale;
@@ -649,6 +719,11 @@ static void applyLayout()
 	scale = Layout[Elem_InsertCard].scale * uiscale;
 	Controls[InsertCard].pos =  { Layout[Elem_InsertCard].x * dcw - dx, Layout[Elem_InsertCard].y * 480.f };
 	Controls[InsertCard].size = { Layout[Elem_InsertCard].dw * scale, Layout[Elem_InsertCard].dh * scale };
+
+	// Button 6 (macro)
+	scale = Layout[Elem_Btn6].scale * uiscale;
+	Controls[Btn6].pos =  { Layout[Elem_Btn6].x * dcw - dx, Layout[Elem_Btn6].y * 480.f };
+	Controls[Btn6].size = { Layout[Elem_Btn6].dw * scale, Layout[Elem_Btn6].dh * scale };
 }
 
 void applyUiScale() {
@@ -683,8 +758,14 @@ static void resetLayout()
 Element layoutHitTest(float x, float y)
 {
 	for (const auto& element : Layout)
+	{
+		const Element id = static_cast<Element>(&element - &Layout[0]);
+		// macro mode uses the separate attack buttons and no diamond, classic mode the opposite
+		if (MacrosOn ? id == Elem_Buttons : id >= Elem_Btn6)
+			continue;
 		if (element.hitTest(x, y))
-			return static_cast<Element>(&element - &Layout[0]);
+			return id;
+	}
 	return Elem_None;
 }
 
@@ -765,6 +846,8 @@ void startGame()
 	enableAllControls();
 	serviceMode = false;
 	MacrosOn = settings.platform.isConsole();
+	if (Controls[Left].pos.x != 0.f)
+		loadLayout();	// positions depend on the mode
 	setButtonMap();
 	bool enableTouchMouse = false;
 	if (settings.platform.isConsole())
@@ -804,6 +887,7 @@ void startGame()
 	else
 	{
 		// arcade game
+		disableControl(Btn6);
 		if (!card_reader::readerAvailable())
 			disableControl(InsertCard);
 		if (settings.platform.isAtomiswave()) {
