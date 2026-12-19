@@ -190,14 +190,17 @@ private:
 		const u32 F = DC_DPAD_RIGHT;
 		const u32 B = DC_DPAD_LEFT;
 		const u32 D = DC_DPAD_DOWN;
-		const u32 MP = DC_BTN_Y;
-		const u32 MK = DC_BTN_B;
+		// frames the last direction of a motion stays held: tap an attack button
+		// during this window to finish the move (60 frames = 1 second)
+		const int HOLD = 10;
 		switch (id)
 		{
-		case vgamepad::Btn4:		// quarter circle forward + MP
-			return { { D, false, false, 2 }, { D | F, false, false, 2 }, { F | MP, false, false, 3 } };
-		case vgamepad::Btn5:		// quarter circle back + MK
-			return { { D, false, false, 2 }, { D | B, false, false, 2 }, { B | MK, false, false, 3 } };
+		case vgamepad::Btn4:		// quarter circle forward (no attack)
+			return { { D, false, false, 2 }, { D | F, false, false, 2 }, { F, false, false, HOLD } };
+		case vgamepad::Btn5:		// quarter circle back (no attack)
+			return { { D, false, false, 2 }, { D | B, false, false, 2 }, { B, false, false, HOLD } };
+		case vgamepad::Btn6:		// dragon punch motion: forward, down, down-forward (no attack)
+			return { { F, false, false, 2 }, { D, false, false, 2 }, { D | F, false, false, HOLD } };
 		case vgamepad::ServiceMode:	// forward dash
 			return { { F, false, false, 2 }, { 0, false, false, 2 }, { F, false, false, 2 } };
 		case vgamepad::InsertCard:	// back dash
@@ -285,6 +288,7 @@ private:
 			return true;
 		case vgamepad::Btn4:
 		case vgamepad::Btn5:
+		case vgamepad::Btn6:
 		case vgamepad::ServiceMode:
 		case vgamepad::InsertCard:
 			if (pressed)
