@@ -34,6 +34,9 @@ public class VirtualJoystickDelegate implements TouchEventHandler
     private static final int CTLID_ANARING = 11;
     private static final int CTLID_ANASTICK = 12;
 
+    // Set to true to get the button vibration back
+    private static final boolean HAPTICS = false;
+
     private VibratorThread vibratorThread;
     private Handler handler = new Handler();
     private Runnable hideVGamepadRunnable = new Runnable() {
@@ -142,6 +145,12 @@ public class VirtualJoystickDelegate implements TouchEventHandler
         return p;
     }
 
+    private void click()
+    {
+        if (HAPTICS && vibratorThread != null)
+            vibratorThread.click();
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event, int width, int height)
     {
@@ -195,7 +204,7 @@ public class VirtualJoystickDelegate implements TouchEventHandler
                         // Button down
                         InputDeviceManager.getInstance().virtualButtonInput(control, true);
                         pidToControlId.put(pid, control);
-                        vibratorThread.click();
+                        click();
                         return true;
                     }
                 }
@@ -235,7 +244,7 @@ public class VirtualJoystickDelegate implements TouchEventHandler
                         // New button down
                         InputDeviceManager.getInstance().virtualButtonInput(control, true);
                         pidToControlId.put(pid, control);
-                        vibratorThread.click();
+                        click();
                     }
                 }
                 break;
