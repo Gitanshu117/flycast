@@ -182,44 +182,29 @@ private:
 	std::atomic<bool> macroStop { false };
 
 	// EDIT HERE to change what each macro button does.
-	// F = forward, B = back, D = down (for a character facing right;
-	// they are mirrored automatically when facing left).
-	// LP = X, MP = Y, LK = A, MK = B
+	// R = right, L = left, D = down. Directions are absolute (no facing needed):
+	// pick the button for the side the opponent is on.
 	static std::vector<MacroStep> macroFor(vgamepad::ControlId id)
 	{
-		const u32 F = DC_DPAD_RIGHT;
-		const u32 B = DC_DPAD_LEFT;
+		const u32 R = DC_DPAD_RIGHT;
+		const u32 L = DC_DPAD_LEFT;
 		const u32 D = DC_DPAD_DOWN;
 		// frames the last direction of a motion stays held: tap an attack button
 		// during this window to finish the move (60 frames = 1 second)
 		const int HOLD = 10;
 		switch (id)
 		{
-		case vgamepad::Btn4:		// quarter circle forward (no attack)
-			return { { D, false, false, 2 }, { D | F, false, false, 2 }, { F, false, false, HOLD } };
-		case vgamepad::Btn5:		// quarter circle back (no attack)
-			return { { D, false, false, 2 }, { D | B, false, false, 2 }, { B, false, false, HOLD } };
-		case vgamepad::Btn6:		// dragon punch motion: forward, down, down-forward (no attack)
-			return { { F, false, false, 2 }, { D, false, false, 2 }, { D | F, false, false, HOLD } };
-		case vgamepad::ServiceMode:	// forward dash
-			return { { F, false, false, 2 }, { 0, false, false, 2 }, { F, false, false, 2 } };
-		case vgamepad::InsertCard:	// back dash
-			return { { B, false, false, 2 }, { 0, false, false, 2 }, { B, false, false, 2 } };
+		case vgamepad::Btn4:			// quarter circle to the right
+			return { { D, false, false, 2 }, { D | R, false, false, 2 }, { R, false, false, HOLD } };
+		case vgamepad::Btn5:			// quarter circle to the left
+			return { { D, false, false, 2 }, { D | L, false, false, 2 }, { L, false, false, HOLD } };
+		case vgamepad::Btn6:			// dragon punch to the left
+			return { { L, false, false, 2 }, { D, false, false, 2 }, { D | L, false, false, HOLD } };
+		case vgamepad::FastForward:		// dragon punch to the right
+			return { { R, false, false, 2 }, { D, false, false, 2 }, { D | R, false, false, HOLD } };
 		default:
 			return {};
 		}
-	}
-
-	static u32 mirrorKeys(u32 keys)
-	{
-		const u32 L = DC_DPAD_LEFT;
-		const u32 R = DC_DPAD_RIGHT;
-		u32 out = keys & ~(L | R);
-		if (keys & L)
-			out |= R;
-		if (keys & R)
-			out |= L;
-		return out;
 	}
 
 	void macroApply(u32 from, u32 to)
@@ -243,11 +228,11 @@ private:
 			return;
 		if (macroThread.joinable())
 			macroThread.join();
-		const bool facingRight = vgamepad::isFacingRight();
 		macroBusy = true;
 		macroStop = false;
-		macroThread = std::thread([this, steps, facingRight]()
+		macroThread = std::thread([this, steps, id]()
 		{
+			vgamepad::setActiveMacro(id);
 			u32 held = 0;
 			bool ltHeld = false;
 			bool rtHeld = false;
@@ -255,9 +240,8 @@ private:
 			{
 				if (macroStop)
 					break;
-				u32 keys = facingRight ? step.keys : mirrorKeys(step.keys);
-				macroApply(held, keys);
-				held = keys;
+				macroApply(held, step.keys);
+				held = step.keys;
 				if (step.lt != ltHeld) {
 					ltHeld = step.lt;
 					gamepad_axis_input(DC_AXIS_LT, ltHeld ? 32767 : -32768);
@@ -273,6 +257,7 @@ private:
 				gamepad_axis_input(DC_AXIS_LT, -32768);
 			if (rtHeld)
 				gamepad_axis_input(DC_AXIS_RT, -32768);
+			vgamepad::setActiveMacro(-1);
 			macroBusy = false;
 		});
 	}
@@ -282,15 +267,10 @@ private:
 	{
 		switch (controlId)
 		{
-		case vgamepad::FastForward:		// repurposed: flip facing
-			if (pressed)
-				vgamepad::toggleFacing();
-			return true;
 		case vgamepad::Btn4:
 		case vgamepad::Btn5:
 		case vgamepad::Btn6:
-		case vgamepad::ServiceMode:
-		case vgamepad::InsertCard:
+		case vgamepad::FastForward:
 			if (pressed)
 				playMacro(controlId);
 			return true;
