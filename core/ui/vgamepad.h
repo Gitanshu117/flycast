@@ -44,6 +44,7 @@ enum ControlId : int
 	Btn5,
 	ServiceMode,
 	InsertCard,
+	Btn6,
 
 	LeftUp,
 	RightUp,
@@ -68,6 +69,11 @@ enum Element
 	Elem_Btn5,
 	Elem_ServiceMode,
 	Elem_InsertCard,
+	Elem_Btn6,
+	Elem_AtkX,
+	Elem_AtkY,
+	Elem_AtkB,
+	Elem_AtkA,
 };
 
 // Overlap support: touching where two or more attack buttons overlap
