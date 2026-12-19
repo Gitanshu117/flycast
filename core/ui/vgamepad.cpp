@@ -36,6 +36,7 @@
 #include "hw/naomi/card_reader.h"
 #include "hw/maple/maple_devs.h"
 #include "stbi.h"
+#include <atomic>
 
 namespace vgamepad
 {
@@ -59,6 +60,7 @@ static bool Visible = true;
 static bool serviceMode;
 static bool MacrosOn;
 static bool FacingRight = true;
+static std::atomic<int> ActiveMacro { -1 };
 static float AlphaTrans = 1.f;
 static ImVec2 StickPos;	// analog stick position [-1, 1]
 constexpr char const *BTN_PATH = "picture/buttons.png";
@@ -352,6 +354,7 @@ void setAnalogStick(float x, float y) {
 bool macrosEnabled() { return MacrosOn; }
 bool isFacingRight() { return FacingRight; }
 void toggleFacing() { FacingRight = !FacingRight; }
+void setActiveMacro(int controlId) { ActiveMacro = controlId; }
 
 float getControlWidth(ControlId control) {
 	return Controls[control].size.x;	
@@ -414,7 +417,24 @@ static void drawButtonDim(ImDrawList *drawList, const Control& control, int stat
 	tex.draw(drawList, pos, size, *uv0, *uv1, color);
 }
 
-static void drawMacroButton(ImDrawList *drawList, const Control& control, const char *label)
+static ImU32 rgba(float r, float g, float b, float a) {
+	return ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, a));
+}
+
+static void drawOutlinedText(ImDrawList *drawList, float fontSize, ImVec2 pos, ImU32 color, float alpha, const char *text)
+{
+	ImFont *font = ImGui::GetFont();
+	const float o = fontSize * 0.04f + 1.f;
+	const ImU32 outline = rgba(0.f, 0.f, 0.f, 0.85f * alpha);
+	drawList->AddText(font, fontSize, ImVec2(pos.x - o, pos.y), outline, text);
+	drawList->AddText(font, fontSize, ImVec2(pos.x + o, pos.y), outline, text);
+	drawList->AddText(font, fontSize, ImVec2(pos.x, pos.y - o), outline, text);
+	drawList->AddText(font, fontSize, ImVec2(pos.x, pos.y + o), outline, text);
+	drawList->AddText(font, fontSize, pos, color, text);
+}
+
+// Motion button: dark glass disc with a gold ring, label and a direction arrow
+static void drawMacroButton(ImDrawList *drawList, const Control& control, const char *label, int dir, bool active)
 {
 	if (control.disabled)
 		return;
@@ -424,20 +444,40 @@ static void drawMacroButton(ImDrawList *drawList, const Control& control, const 
 	float py = control.pos.y * scale_h;
 	float sx = control.size.x * scale_h;
 	float sy = control.size.y * scale_h;
-	ImVec2 center(px + sx * 0.5f, py + sy * 0.5f);
-	float radius = (sx < sy ? sx : sy) * 0.45f;
-	float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
-	drawList->AddCircleFilled(center, radius,
-			ImGui::ColorConvertFloat4ToU32(ImVec4(0.9f, 0.5f, 0.1f, 0.6f * alpha)), 32);
-	drawList->AddCircle(center, radius,
-			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), 32, 3.f);
-	float fontSize = radius * 0.7f;
+	const ImVec2 c(px + sx * 0.5f, py + sy * 0.5f);
+	const float r = (sx < sy ? sx : sy) * 0.45f;
+	const float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
+
+	// drop shadow, body, gloss, rings
+	drawList->AddCircleFilled(ImVec2(c.x, c.y + r * 0.08f), r, rgba(0.f, 0.f, 0.f, 0.35f * alpha), 40);
+	if (active)
+		drawList->AddCircleFilled(c, r, rgba(0.98f, 0.76f, 0.25f, 0.92f * alpha), 40);
+	else
+		drawList->AddCircleFilled(c, r, rgba(0.05f, 0.08f, 0.18f, 0.65f * alpha), 40);
+	drawList->AddCircleFilled(ImVec2(c.x, c.y - r * 0.4f), r * 0.55f,
+			rgba(1.f, 1.f, 1.f, (active ? 0.18f : 0.07f) * alpha), 40);
+	drawList->AddCircle(c, r * 0.80f, rgba(1.f, 1.f, 1.f, 0.22f * alpha), 40, 1.5f);
+	drawList->AddCircle(c, r, rgba(0.98f, 0.78f, 0.28f, alpha), 40, r * 0.09f + 1.f);
+
+	// label
+	const ImU32 textCol = active ? rgba(0.05f, 0.08f, 0.18f, alpha) : rgba(1.f, 0.94f, 0.75f, alpha);
+	const float fontSize = r * 0.62f;
 	ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, 1000000.f, 0.f, label);
-	drawList->AddText(ImGui::GetFont(), fontSize,
-			ImVec2(center.x - textSize.x * 0.5f, center.y - textSize.y * 0.5f),
-			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), label);
+	drawOutlinedText(drawList, fontSize, ImVec2(c.x - textSize.x * 0.5f, c.y - r * 0.50f), textCol, alpha, label);
+
+	// direction arrow
+	const float ay = c.y + r * 0.42f;
+	const float half = r * 0.40f;
+	const float head = r * 0.20f;
+	const float th = r * 0.09f + 1.f;
+	const float d = dir >= 0 ? 1.f : -1.f;
+	drawList->AddLine(ImVec2(c.x - d * half, ay), ImVec2(c.x + d * half * 0.55f, ay), textCol, th);
+	drawList->AddTriangleFilled(ImVec2(c.x + d * half, ay),
+			ImVec2(c.x + d * half * 0.35f, ay - head),
+			ImVec2(c.x + d * half * 0.35f, ay + head), textCol);
 }
 
+// Attack button: glossy rounded plate, blue for punches and red for kicks
 static void drawRectButton(ImDrawList *drawList, const Control& control, const char *label, bool kick, bool pressed)
 {
 	if (control.disabled)
@@ -448,21 +488,46 @@ static void drawRectButton(ImDrawList *drawList, const Control& control, const c
 	float py = control.pos.y * scale_h;
 	float sx = control.size.x * scale_h;
 	float sy = control.size.y * scale_h;
-	ImVec2 p0(px, py);
-	ImVec2 p1(px + sx, py + sy);
-	float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
-	ImVec4 base = kick ? ImVec4(0.9f, 0.3f, 0.3f, 1.f) : ImVec4(0.25f, 0.55f, 0.95f, 1.f);
-	float fillAlpha = (pressed ? 0.85f : 0.4f) * alpha;
-	float rounding = (sx < sy ? sx : sy) * 0.15f;
-	drawList->AddRectFilled(p0, p1,
-			ImGui::ColorConvertFloat4ToU32(ImVec4(base.x, base.y, base.z, fillAlpha)), rounding);
-	drawList->AddRect(p0, p1,
-			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), rounding, 0, 3.f);
-	float fontSize = (sx < sy ? sx : sy) * 0.4f;
+	const float m = sx < sy ? sx : sy;
+	const float alpha = (100.f - config::VirtualGamepadTransparency) / 100.f * AlphaTrans;
+	const float rounding = m * 0.18f;
+	const float inset = m * 0.05f;
+	const float shadow = m * 0.04f;
+	const ImVec2 p0(px, py);
+	const ImVec2 p1(px + sx, py + sy);
+
+	// colour: pressed buttons get lighter and more opaque
+	float r = kick ? 0.86f : 0.14f;
+	float g = kick ? 0.18f : 0.42f;
+	float b = kick ? 0.20f : 0.90f;
+	if (pressed)
+	{
+		r += (1.f - r) * 0.35f;
+		g += (1.f - g) * 0.35f;
+		b += (1.f - b) * 0.35f;
+	}
+
+	// drop shadow, body, darker lower half, top gloss
+	drawList->AddRectFilled(ImVec2(p0.x + shadow, p0.y + shadow), ImVec2(p1.x + shadow, p1.y + shadow),
+			rgba(0.f, 0.f, 0.f, 0.35f * alpha), rounding);
+	drawList->AddRectFilled(p0, p1, rgba(r, g, b, (pressed ? 0.92f : 0.50f) * alpha), rounding);
+	drawList->AddRectFilled(ImVec2(p0.x, py + sy * 0.55f), p1, rgba(0.f, 0.f, 0.f, 0.22f * alpha),
+			rounding, ImDrawFlags_RoundCornersBottom);
+	drawList->AddRectFilled(ImVec2(p0.x + inset, p0.y + inset), ImVec2(p1.x - inset, py + sy * 0.45f),
+			rgba(1.f, 1.f, 1.f, (pressed ? 0.10f : 0.20f) * alpha), rounding * 0.8f, ImDrawFlags_RoundCornersTop);
+
+	// outline: gold when pressed, white otherwise
+	if (pressed)
+		drawList->AddRect(p0, p1, rgba(1.f, 0.90f, 0.50f, alpha), rounding, 0, m * 0.03f + 1.5f);
+	else
+		drawList->AddRect(p0, p1, rgba(1.f, 1.f, 1.f, 0.85f * alpha), rounding, 0, m * 0.02f + 1.5f);
+
+	// label
+	const float fontSize = m * 0.36f;
 	ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, 1000000.f, 0.f, label);
-	drawList->AddText(ImGui::GetFont(), fontSize,
+	drawOutlinedText(drawList, fontSize,
 			ImVec2(px + (sx - textSize.x) * 0.5f, py + (sy - textSize.y) * 0.5f),
-			ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)), label);
+			rgba(1.f, 1.f, 1.f, alpha), alpha, label);
 }
 
 static void drawButton(ImDrawList *drawList, const Control& control, bool state) {
@@ -519,12 +584,11 @@ void draw()
 
 	if (MacrosOn)
 	{
-		drawMacroButton(drawList, Controls[FastForward], FacingRight ? "R>" : "<L");
-		drawMacroButton(drawList, Controls[Btn4], "QCF");
-		drawMacroButton(drawList, Controls[Btn5], "QCB");
-		drawMacroButton(drawList, Controls[ServiceMode], ">>");
-		drawMacroButton(drawList, Controls[InsertCard], "<<");
-		drawMacroButton(drawList, Controls[Btn6], "DP");
+		const int active = ActiveMacro;
+		drawMacroButton(drawList, Controls[Btn5], "QC", -1, active == Btn5);
+		drawMacroButton(drawList, Controls[Btn4], "QC", 1, active == Btn4);
+		drawMacroButton(drawList, Controls[Btn6], "DP", -1, active == Btn6);
+		drawMacroButton(drawList, Controls[FastForward], "DP", 1, active == FastForward);
 	}
 	else
 	{
@@ -603,20 +667,20 @@ static LayoutElement Layout[] {
 	{ "dpad",      32.f, -24.f, 192.f, 192.f },
 	{ "buttons",  -24.f, -24.f, 192.f, 192.f },
 	{ "start",      0.f, -24.f,  64.f,  64.f },
-	{ "LT",       -24.f, -96.f,  90.f,  64.f },
-	{ "RT",       -24.f, -24.f,  90.f,  64.f },
+	{ "LT",        -8.f,-236.f, 125.f,  88.f },		// HP
+	{ "RT",       -97.f,-236.f, 125.f,  88.f },		// HK
 	{ "analog",    40.f,-320.f, 128.f, 128.f },
-	{ "fforward", -24.f,  24.f,  64.f,  64.f },
+	{ "fforward", 152.f, -48.f,  64.f,  64.f },		// DP right
 
-	{ "btn4",     -24.f,-216.f,  64.f,  64.f },
-	{ "btn5",    -152.f,-216.f,  64.f,  64.f },
+	{ "btn4",     156.f, 100.f,  64.f,  64.f },		// QC right
+	{ "btn5",      24.f, 100.f,  64.f,  64.f },		// QC left
 	{ "service",  -24.f,  96.f,  64.f,  64.f },
 	{ "inscard",   40.f,-250.f,  64.f,  64.f },
-	{ "btn6",    -280.f,-216.f,  64.f,  64.f },
-	{ "atkX",    -216.f, -96.f,  90.f,  64.f },
-	{ "atkY",    -120.f, -96.f,  90.f,  64.f },
-	{ "atkB",    -120.f, -24.f,  90.f,  64.f },
-	{ "atkA",    -216.f, -24.f,  90.f,  64.f },
+	{ "btn6",      24.f, -47.f,  64.f,  64.f },		// DP left
+	{ "atkX",      -6.f, -86.f, 125.f,  88.f },		// LP
+	{ "atkY",      -9.f,-144.f, 125.f,  88.f },		// MP
+	{ "atkB",     -97.f,-144.f, 125.f,  88.f },		// MK
+	{ "atkA",     -97.f, -86.f, 125.f,  88.f },		// LK
 };
 
 static void applyLayout()
@@ -761,7 +825,7 @@ Element layoutHitTest(float x, float y)
 	{
 		const Element id = static_cast<Element>(&element - &Layout[0]);
 		// macro mode uses the separate attack buttons and no diamond, classic mode the opposite
-		if (MacrosOn ? id == Elem_Buttons : id >= Elem_Btn6)
+		if (MacrosOn ? (id == Elem_Buttons || id == Elem_ServiceMode || id == Elem_InsertCard) : id >= Elem_Btn6)
 			continue;
 		if (element.hitTest(x, y))
 			return id;
@@ -802,6 +866,12 @@ static void enableAllControls()
 {
 	for (auto& control : Controls)
 		control.disabled = false;
+	if (MacrosOn)
+	{
+		// the dash buttons are not used any more
+		Controls[ServiceMode].disabled = true;
+		Controls[InsertCard].disabled = true;
+	}
 }
 
 static void disableControl(ControlId ctrlId)
@@ -843,9 +913,9 @@ static void disableControl(ControlId ctrlId)
 
 void startGame()
 {
-	enableAllControls();
 	serviceMode = false;
 	MacrosOn = settings.platform.isConsole();
+	enableAllControls();
 	if (Controls[Left].pos.x != 0.f)
 		loadLayout();	// positions depend on the mode
 	setButtonMap();
