@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
@@ -35,6 +36,10 @@ import com.flycast.emulator.periph.InputDeviceManager;
 import com.flycast.emulator.periph.SipEmulator;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -48,6 +53,10 @@ import static android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS;
 public abstract class BaseGLActivity extends Activity implements ActivityCompat.OnRequestPermissionsResultCallback {
     private static final int STORAGE_PERM_REQUEST = 1001;
     private static final int AUDIO_PERM_REQUEST = 1002;
+
+    // Game bundled in the APK: assets/game.chd
+    private static final String BUNDLED_GAME = "game.chd";
+    private static final String PREF_BUNDLED_STAMP = "bundled_game_stamp";
 
     protected SharedPreferences prefs;
     private AudioBackend audioBackend;
@@ -144,6 +153,7 @@ public abstract class BaseGLActivity extends Activity implements ActivityCompat.
         }
 
         // When viewing a resource, pass its URI to the native code for opening
+        boolean gameFromIntent = false;
         Intent intent = getIntent();
         if (Intent.ACTION_VIEW.equals(intent.getAction())) {
             Uri gameUri = intent.getData();
@@ -151,13 +161,98 @@ public abstract class BaseGLActivity extends Activity implements ActivityCompat.
             getIntent().setData(null);
             setIntent(null);
             if (gameUri != null) {
+                gameFromIntent = true;
                 if (storagePermissionGranted)
                     JNIdc.setGameUri(gameUri.toString());
                 else
                     pendingIntentUrl = gameUri.toString();
             }
         }
+        // No game given by the intent: start the game bundled in the APK, if there is one
+        if (!gameFromIntent)
+            launchBundledGame();
         Log.i("flycast", "BaseGLActivity.onCreate done");
+    }
+
+    // ---------------- Bundled game ----------------
+
+    private void startGameFile(String path)
+    {
+        if (storagePermissionGranted)
+            JNIdc.setGameUri(path);
+        else
+            pendingIntentUrl = path;
+    }
+
+    // Changes every time the APK is installed or updated
+    private String getApkStamp()
+    {
+        try {
+            return String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
+        } catch (PackageManager.NameNotFoundException e) {
+            return "0";
+        }
+    }
+
+    private boolean copyAsset(String name, File dest)
+    {
+        File tmp = new File(dest.getParentFile(), name + ".tmp");
+        try (InputStream in = getAssets().open(name, AssetManager.ACCESS_STREAMING);
+             OutputStream out = new FileOutputStream(tmp)) {
+            byte[] buffer = new byte[1 << 20];
+            int n;
+            while ((n = in.read(buffer)) != -1)
+                out.write(buffer, 0, n);
+        } catch (IOException e) {
+            Log.e("flycast", "Copying bundled game failed", e);
+            tmp.delete();
+            return false;
+        }
+        if (dest.exists())
+            dest.delete();
+        return tmp.renameTo(dest);
+    }
+
+    // If the APK contains assets/game.chd, copy it to the app storage (first launch only) and start it
+    private void launchBundledGame()
+    {
+        final File game = new File(getFilesDir(), BUNDLED_GAME);
+        final String stamp = getApkStamp();
+        if (game.exists() && game.length() > 0 && stamp.equals(prefs.getString(PREF_BUNDLED_STAMP, ""))) {
+            // already copied by this version of the APK
+            startGameFile(game.getAbsolutePath());
+            return;
+        }
+        // is a game bundled in this APK?
+        try {
+            getAssets().open(BUNDLED_GAME).close();
+        } catch (IOException e) {
+            return;
+        }
+        if (game.exists())
+            game.delete();
+        prefs.edit().remove(PREF_BUNDLED_STAMP).apply();
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setMessage("Preparing the game. This only happens on the first launch, please wait...")
+                .setCancelable(false)
+                .create();
+        dialog.show();
+        new Thread(() -> {
+            final boolean ok = copyAsset(BUNDLED_GAME, game);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed())
+                    return;
+                dialog.dismiss();
+                if (ok) {
+                    prefs.edit().putString(PREF_BUNDLED_STAMP, stamp).apply();
+                    startGameFile(game.getAbsolutePath());
+                }
+                else {
+                    showAlertDialog("Could not copy the bundled game");
+                }
+            });
+        }).start();
     }
 
 	// Called from native code
